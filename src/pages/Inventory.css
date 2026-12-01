@@ -542,3 +542,90 @@
     width: 100%;
   }
 }
+
+/* ESTADOS DE CONEXIÓN CON EL BACKEND */
+.inventory-load-message,
+.inventory-load-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--white);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inventory-load-error {
+  align-items: flex-start;
+  flex-direction: column;
+  border-color: #e5c99e;
+  background: #fbf3e5;
+  color: var(--dark);
+}
+
+.inventory-load-error strong {
+  color: var(--burgundy);
+}
+
+.inventory-load-error button {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: white;
+  color: var(--burgundy);
+  cursor: pointer;
+}
+
+.inventory-heading-actions button:disabled,
+.inventory-edit-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Selector unificado de operaciones de inventario */
+.movement-type-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  margin: 18px 0 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f5ebdd;
+}
+
+.movement-type-tabs button {
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.movement-type-tabs button:hover {
+  color: var(--dark);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.movement-type-tabs button.active {
+  border-color: #dcc5a7;
+  background: #fffdf9;
+  color: #7a3d46;
+  box-shadow: 0 1px 3px rgba(54, 38, 26, 0.08);
+}
+
+@media (max-width: 640px) {
+  .movement-type-tabs button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}

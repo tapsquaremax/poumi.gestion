@@ -4,7 +4,17 @@ import './Inventory.css'
 
 type MeasureType = 'weight' | 'volume' | 'count'
 type Unit = 'g' | 'kg' | 'mg' | 'ml' | 'l' | 'unidad'
-type MovementType = 'initial' | 'entry'
+type MovementType = 'initial' | 'purchase' | 'waste' | 'adjustment_in' | 'adjustment_out' | 'consumption'
+
+type ApiMovement = {
+  id: number
+  ingredientId: number
+  ingredientName: string
+  type: 'initial' | 'purchase' | 'consumption' | 'waste' | 'adjustment_in' | 'adjustment_out'
+  quantityDelta: number | string
+  totalCost: number | string
+  occurredAt: string
+}
 
 type Ingredient = {
   id: number
@@ -49,25 +59,23 @@ const baseUnits: Record<MeasureType, Unit> = {
   count: 'unidad',
 }
 
-const initialIngredients: Ingredient[] = [
-  { id: 1, name: 'Harina 0000', category: 'Harinas y cereales', measureType: 'weight', stock: 5000, minStock: 1000, averageCost: 2 },
-  { id: 2, name: 'Azúcar común', category: 'Azúcares y endulzantes', measureType: 'weight', stock: 3000, minStock: 1000, averageCost: 1.5 },
-  { id: 3, name: 'Huevos', category: 'Huevos', measureType: 'count', stock: 12, minStock: 10, averageCost: 350 },
-  { id: 4, name: 'Manteca', category: 'Lácteos', measureType: 'weight', stock: 500, minStock: 1000, averageCost: 8.5 },
-  { id: 5, name: 'Chocolate cobertura', category: 'Chocolates y cacao', measureType: 'weight', stock: 2000, minStock: 500, averageCost: 12 },
-]
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8788'
 
-const initialCategories = [
-  'Harinas y cereales',
-  'Azúcares y endulzantes',
-  'Lácteos',
-  'Huevos',
-  'Chocolates y cacao',
-  'Frutas',
-  'Frutos secos',
-  'Esencias y saborizantes',
-  'Otros',
-]
+type ApiIngredient = {
+  id: number
+  name: string
+  category: string
+  measureType: MeasureType
+  stock: number | string
+  minStock: number | string
+  averageCost: number | string
+}
+
+type ApiCategory = {
+  id: number
+  name: string
+}
+
 
 function normalizeName(name: string) {
   return name
@@ -108,14 +116,18 @@ function Inventory({
   openEntryRequest,
   onEntryRequestHandled,
 }: InventoryProps) {
-  const [ingredients, setIngredients] = useState(initialIngredients)
-  const [categories, setCategories] = useState(initialCategories)
+  const [ingredients, setIngredients] = useState<Ingredient[]>([])
+  const [categories, setCategories] = useState<ApiCategory[]>([])
+  const [isSaving, setIsSaving] = useState(false)
   const [movements, setMovements] = useState<Movement[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('Todas')
   const [displayUnits, setDisplayUnits] = useState<Record<number, Unit>>({})
 
-  const [modal, setModal] = useState<'new' | 'entry' | 'edit' | null>(null)
+  const [modal, setModal] = useState<'new' | 'entry' | 'exit' | 'adjustment' | 'movement' | 'edit' | null>(null)
+  const [movementKind, setMovementKind] = useState<'entry' | 'exit' | 'adjustment'>('entry')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [duplicate, setDuplicate] = useState<Ingredient | null>(null)
   const [error, setError] = useState('')
@@ -124,7 +136,7 @@ function Inventory({
 
   const [form, setForm] = useState({
     name: '',
-    category: initialCategories[0],
+    category: '',
     measureType: 'weight' as MeasureType,
     unit: 'kg' as Unit,
     stock: '',
@@ -139,6 +151,103 @@ function Inventory({
     totalCost: '',
     date: new Date().toISOString().slice(0, 10),
   })
+
+  const [exitForm, setExitForm] = useState({
+    ingredientId: '',
+    quantity: '',
+    unit: 'kg' as Unit,
+    reason: 'Consumo en producción',
+  })
+
+  const [adjustmentForm, setAdjustmentForm] = useState({
+    ingredientId: '',
+    quantity: '',
+    unit: 'kg' as Unit,
+    direction: 'negative' as 'positive' | 'negative',
+    reason: 'Corrección por recuento físico',
+  })
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadInventory() {
+      setIsLoading(true)
+      setLoadError('')
+
+      try {
+        const [ingredientsResponse, categoriesResponse, movementsResponse] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/ingredients`),
+          fetch(`${API_BASE_URL}/api/categories`),
+          fetch(`${API_BASE_URL}/api/inventory/movements?limit=100`),
+        ])
+
+        if (!ingredientsResponse.ok) {
+          throw new Error(`No se pudieron cargar los ingredientes (${ingredientsResponse.status}).`)
+        }
+        if (!categoriesResponse.ok) {
+          throw new Error(`No se pudieron cargar las categorías (${categoriesResponse.status}).`)
+        }
+        if (!movementsResponse.ok) {
+          throw new Error(`No se pudo cargar el historial de movimientos (${movementsResponse.status}).`)
+        }
+
+        const ingredientsData: ApiIngredient[] = await ingredientsResponse.json()
+        const categoriesData: ApiCategory[] = await categoriesResponse.json()
+        const movementsData: { items: ApiMovement[] } = await movementsResponse.json()
+
+        if (cancelled) return
+
+        setIngredients(ingredientsData.map((item) => ({
+          id: Number(item.id),
+          name: item.name,
+          category: item.category,
+          measureType: item.measureType,
+          stock: Number(item.stock),
+          minStock: Number(item.minStock),
+          averageCost: Number(item.averageCost),
+        })))
+
+        setCategories(categoriesData)
+        setMovements(
+          movementsData.items.map((movement) => {
+            const relatedIngredient = ingredientsData.find(
+              (item) => Number(item.id) === Number(movement.ingredientId)
+            )
+            const measureType = relatedIngredient?.measureType || 'weight'
+            const preferredUnit: Unit =
+              measureType === 'weight' ? 'kg' :
+              measureType === 'volume' ? 'l' : 'unidad'
+            const quantityInBase = Math.abs(Number(movement.quantityDelta))
+
+            return {
+              id: Number(movement.id),
+              ingredientId: Number(movement.ingredientId),
+              ingredientName: movement.ingredientName,
+              type: movement.type,
+              quantity: quantityInBase,
+              enteredQuantity: quantityInBase / factors[preferredUnit],
+              enteredUnit: preferredUnit,
+              totalCost: Number(movement.totalCost),
+              date: movement.occurredAt,
+            }
+          })
+        )
+        setForm((previous) => ({
+          ...previous,
+          category: previous.category || categoriesData[0]?.name || '',
+        }))
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'Ocurrió un error al conectar con el servidor.')
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    loadInventory()
+    return () => { cancelled = true }
+  }, [])
 
   const filteredIngredients = useMemo(() => {
     return ingredients.filter((item) => {
@@ -169,31 +278,6 @@ function Inventory({
     return displayUnits[item.id] || getPreferredUnit(item)
   }
 
-  function addMovement(
-    ingredient: Ingredient,
-    type: MovementType,
-    quantity: number,
-    enteredQuantity: number,
-    enteredUnit: Unit,
-    totalCost: number,
-    date: string
-  ) {
-    setMovements((previous) => [
-      {
-        id: Date.now() + Math.random(),
-        ingredientId: ingredient.id,
-        ingredientName: ingredient.name,
-        type,
-        quantity,
-        enteredQuantity,
-        enteredUnit,
-        totalCost,
-        date: new Date(`${date}T12:00:00`).toISOString(),
-      },
-      ...previous,
-    ])
-  }
-
   function openNewIngredient() {
     setEditingId(null)
     setDuplicate(null)
@@ -201,7 +285,7 @@ function Inventory({
     setShowNewCategory(false)
     setForm({
       name: '',
-      category: categories[0] || 'Otros',
+      category: categories[0]?.name || '',
       measureType: 'weight',
       unit: 'kg',
       stock: '',
@@ -222,6 +306,26 @@ function Inventory({
       date: new Date().toISOString().slice(0, 10),
     })
     setModal('entry')
+  }
+
+  function openMovement() {
+    openEntry()
+    setExitForm({ ingredientId: '', quantity: '', unit: 'kg', reason: 'Consumo en producción' })
+    setAdjustmentForm({
+      ingredientId: '',
+      quantity: '',
+      unit: 'kg',
+      direction: 'negative',
+      reason: 'Corrección por recuento físico',
+    })
+    setMovementKind('entry')
+    setModal('movement')
+  }
+
+  function changeMovementKind(kind: 'entry' | 'exit' | 'adjustment') {
+    setMovementKind(kind)
+    setError('')
+    setDuplicate(null)
   }
 
   useEffect(() => {
@@ -256,7 +360,7 @@ function Inventory({
     }))
   }
 
-  function handleSaveIngredient() {
+  async function handleSaveIngredient() {
     setError('')
 
     if (!form.name.trim()) {
@@ -299,36 +403,64 @@ function Inventory({
         return
       }
 
-      const quantityInBase = stock * factors[form.unit]
-      const minimumInBase = minStock * factors[form.unit]
-      const averageCost = quantityInBase > 0
-        ? initialCost / quantityInBase
-        : 0
-
-      const ingredient: Ingredient = {
-        id: Date.now(),
-        name: form.name.trim().replace(/\s+/g, ' '),
-        category: form.category,
-        measureType: form.measureType,
-        stock: quantityInBase,
-        minStock: minimumInBase,
-        averageCost,
-      }
-
-      setIngredients((previous) => [...previous, ingredient])
-      setDisplayUnits((previous) => ({ ...previous, [ingredient.id]: form.unit }))
-
-      addMovement(
-        ingredient,
-        'initial',
-        quantityInBase,
-        stock,
-        form.unit,
-        initialCost,
-        new Date().toISOString().slice(0, 10)
+      const selectedCategory = categories.find(
+        (category) => category.name === form.category
       )
 
-      setModal(null)
+      if (!selectedCategory) {
+        setError('Seleccioná una categoría válida.')
+        return
+      }
+
+      const quantityInBase = stock * factors[form.unit]
+      const minimumInBase = minStock * factors[baseUnits[form.measureType]]
+      const unitCost = quantityInBase > 0 ? initialCost / quantityInBase : 0
+      const cleanName = form.name.trim().replace(/\s+/g, ' ')
+
+      setIsSaving(true)
+      try {
+        const createResponse = await fetch(`${API_BASE_URL}/api/ingredients`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            categoryId: selectedCategory.id,
+            measureType: form.measureType,
+            minStock: minimumInBase,
+          }),
+        })
+
+        const createdData = await createResponse.json()
+        if (!createResponse.ok) {
+          throw new Error(createdData.error || 'No se pudo crear el ingrediente.')
+        }
+
+        if (quantityInBase > 0) {
+          const entryResponse = await fetch(`${API_BASE_URL}/api/inventory/entries`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ingredientId: Number(createdData.id),
+              quantity: quantityInBase,
+              unitCost,
+              type: 'initial',
+              reason: 'Carga de stock inicial',
+            }),
+          })
+
+          const entryData = await entryResponse.json()
+          if (!entryResponse.ok) {
+            throw new Error(`El ingrediente se creó, pero no se pudo registrar el stock inicial: ${entryData.error || 'error desconocido'}. Podés cargarlo luego desde «Registrar entrada».`)
+          }
+        }
+
+        setModal(null)
+        window.location.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Ocurrió un error al guardar el ingrediente.')
+      } finally {
+        setIsSaving(false)
+      }
       return
     }
 
@@ -344,20 +476,42 @@ function Inventory({
         return
       }
 
-      setIngredients((previous) =>
-        previous.map((item) =>
-          item.id === editingId
-            ? {
-                ...item,
-                name: form.name.trim().replace(/\s+/g, ' '),
-                category: form.category,
-                minStock: minStock * factors[form.unit],
-              }
-            : item
-        )
+      const selectedCategory = categories.find(
+        (category) => category.name === form.category
       )
 
-      setModal(null)
+      if (!selectedCategory) {
+        setError('Seleccioná una categoría válida.')
+        return
+      }
+
+      const minimumInBase = minStock * factors[baseUnits[form.measureType]]
+      const cleanName = form.name.trim().replace(/\s+/g, ' ')
+
+      setIsSaving(true)
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/ingredients/${editingId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            categoryId: selectedCategory.id,
+            minStock: minimumInBase,
+          }),
+        })
+
+        const data = await response.json()
+        if (!response.ok) {
+          throw new Error(data.error || 'No se pudieron guardar los cambios.')
+        }
+
+        setModal(null)
+        window.location.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Ocurrió un error al editar el ingrediente.')
+      } finally {
+        setIsSaving(false)
+      }
     }
   }
 
@@ -382,7 +536,7 @@ function Inventory({
     setError('')
   }
 
-  function handleRegisterEntry() {
+  async function handleRegisterEntry() {
     setError('')
 
     const ingredient = ingredients.find(
@@ -416,52 +570,159 @@ function Inventory({
     }
 
     const quantityInBase = quantity * factors[entryForm.unit]
+    const unitCost = totalCost / quantityInBase
 
-    const newStock = ingredient.stock + quantityInBase
-    const newAverageCost = newStock > 0
-      ? (
-          ingredient.stock * ingredient.averageCost + totalCost
-        ) / newStock
-      : 0
+    setIsSaving(true)
 
-    const updatedIngredient = {
-      ...ingredient,
-      stock: newStock,
-      averageCost: newAverageCost,
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/inventory/entries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ingredientId: ingredient.id,
+          quantity: quantityInBase,
+          unitCost,
+          type: 'purchase',
+          reason: 'Compra / reposición',
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'No se pudo registrar la entrada.')
+      }
+
+      setModal(null)
+      window.location.reload()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ocurrió un error al registrar la entrada.')
+    } finally {
+      setIsSaving(false)
     }
-
-    setIngredients((previous) =>
-      previous.map((item) =>
-        item.id === ingredient.id ? updatedIngredient : item
-      )
-    )
-
-    addMovement(
-      ingredient,
-      'entry',
-      quantityInBase,
-      quantity,
-      entryForm.unit,
-      totalCost,
-      entryForm.date
-    )
-
-    setModal(null)
   }
 
-  function handleAddCategory() {
+  async function handleRegisterExit() {
+    setError('')
+    const ingredient = ingredients.find((item) => item.id === Number(exitForm.ingredientId))
+    const quantity = Number(exitForm.quantity)
+
+    if (!ingredient) {
+      setError('Seleccioná un ingrediente.')
+      return
+    }
+    if (!exitForm.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0) {
+      setError('Ingresá una cantidad mayor que cero.')
+      return
+    }
+    if (!exitForm.reason.trim()) {
+      setError('Indicá el motivo del egreso.')
+      return
+    }
+
+    const quantityInBase = quantity * factors[exitForm.unit]
+    if (quantityInBase > ingredient.stock) {
+      setError(`No hay suficiente stock. Disponible: ${getDisplayStock(ingredient)}.`)
+      return
+    }
+
+    setIsSaving(true)
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/inventory/exits`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ingredientId: ingredient.id,
+          quantity: quantityInBase,
+          reason: exitForm.reason.trim(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'No se pudo registrar el egreso.')
+      setModal(null)
+      window.location.reload()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ocurrió un error al registrar el egreso.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleRegisterAdjustment() {
+    setError('')
+    const ingredient = ingredients.find((item) => item.id === Number(adjustmentForm.ingredientId))
+    const quantity = Number(adjustmentForm.quantity)
+
+    if (!ingredient) {
+      setError('Seleccioná un ingrediente.')
+      return
+    }
+    if (!adjustmentForm.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0) {
+      setError('Ingresá una cantidad mayor que cero.')
+      return
+    }
+    if (!adjustmentForm.reason.trim()) {
+      setError('Indicá el motivo del ajuste.')
+      return
+    }
+
+    const absoluteQuantityInBase = quantity * factors[adjustmentForm.unit]
+    const quantityDelta = adjustmentForm.direction === 'positive'
+      ? absoluteQuantityInBase
+      : -absoluteQuantityInBase
+
+    if (quantityDelta < 0 && Math.abs(quantityDelta) > ingredient.stock) {
+      setError(`El ajuste dejaría el stock por debajo de cero. Disponible: ${getDisplayStock(ingredient)}.`)
+      return
+    }
+
+    setIsSaving(true)
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/inventory/adjustments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ingredientId: ingredient.id,
+          quantityDelta,
+          reason: adjustmentForm.reason.trim(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'No se pudo realizar el ajuste.')
+      setModal(null)
+      window.location.reload()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ocurrió un error al ajustar el inventario.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleAddCategory() {
     const name = newCategory.trim().replace(/\s+/g, ' ')
     if (!name) return
 
     const existing = categories.find(
-      (category) => normalizeName(category) === normalizeName(name)
+      (category) => normalizeName(category.name) === normalizeName(name)
     )
 
     if (existing) {
-      setForm((previous) => ({ ...previous, category: existing }))
+      setForm((previous) => ({ ...previous, category: existing.name }))
     } else {
-      setCategories((previous) => [...previous, name])
-      setForm((previous) => ({ ...previous, category: name }))
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/categories`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'No se pudo crear la categoría.')
+        setCategories((previous) => [...previous, { id: Number(data.id), name: data.name }])
+        setForm((previous) => ({ ...previous, category: data.name }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo crear la categoría.')
+        return
+      }
     }
 
     setNewCategory('')
@@ -495,18 +756,33 @@ function Inventory({
         <div className="inventory-heading-actions">
           <button
             className="inventory-secondary-button"
-            onClick={openEntry}
+            onClick={openMovement}
+            disabled={isLoading || Boolean(loadError) || ingredients.length === 0 || isSaving}
+            title="Registrar una entrada, salida o ajuste de stock"
           >
-            + Registrar entrada
+            + Registrar movimiento
           </button>
           <button
             className="inventory-primary-button"
             onClick={openNewIngredient}
+            disabled={isLoading || Boolean(loadError) || categories.length === 0}
+            title={categories.length === 0 ? 'Primero necesitás crear una categoría' : 'Crear un ingrediente nuevo'}
           >
             + Nuevo ingrediente
           </button>
         </div>
       </div>
+
+      {isLoading && (
+        <div className="inventory-load-message">Conectando con POUMI y cargando inventario…</div>
+      )}
+      {loadError && (
+        <div className="inventory-load-error" role="alert">
+          <strong>No pudimos cargar el inventario.</strong>
+          <span>{loadError}</span>
+          <button type="button" onClick={() => window.location.reload()}>Reintentar</button>
+        </div>
+      )}
 
       <div className="inventory-stats">
         <article className="inventory-stat">
@@ -550,7 +826,7 @@ function Inventory({
           >
             <option value="Todas">Todas las categorías</option>
             {categories.map((category) => (
-              <option key={category} value={category}>{category}</option>
+              <option key={category.id} value={category.name}>{category.name}</option>
             ))}
           </select>
         </div>
@@ -603,6 +879,8 @@ function Inventory({
                       <button
                         className="inventory-edit-button"
                         onClick={() => openEditIngredient(item)}
+                        disabled={isLoading || Boolean(loadError) || isSaving}
+                        title="Editar los datos del ingrediente"
                       >
                         Editar
                       </button>
@@ -610,7 +888,7 @@ function Inventory({
                   </tr>
                 )
               })}
-              {filteredIngredients.length === 0 && (
+              {!isLoading && !loadError && filteredIngredients.length === 0 && (
                 <tr>
                   <td colSpan={7} className="inventory-empty">
                     No encontramos ingredientes con esos filtros.
@@ -626,7 +904,7 @@ function Inventory({
         <div className="inventory-table-heading">
           <div>
             <h3>Movimientos recientes</h3>
-            <p>Historial de entradas de ingredientes.</p>
+            <p>Entradas, consumos, desperdicios y ajustes de stock.</p>
           </div>
           <span className="ingredient-count">
             {movements.length} movimientos
@@ -654,9 +932,9 @@ function Inventory({
                   <tr key={movement.id}>
                     <td>{formatDate(movement.date)}</td>
                     <td className="ingredient-name">{movement.ingredientName}</td>
-                    <td>{movement.type === 'initial' ? 'Stock inicial' : 'Compra / reposición'}</td>
-                    <td className="movement-entry">
-                      + {formatNumber(movement.enteredQuantity)} {movement.enteredUnit}
+                    <td>{movement.type === 'initial' ? 'Stock inicial' : movement.type === 'purchase' ? 'Compra / reposición' : movement.type === 'waste' ? 'Egreso / desperdicio' : movement.type === 'consumption' ? 'Consumo' : movement.type === 'adjustment_in' ? 'Ajuste positivo' : 'Ajuste negativo'}</td>
+                    <td className={['waste', 'consumption', 'adjustment_out'].includes(movement.type) ? 'movement-exit' : 'movement-entry'}>
+                      {['waste', 'consumption', 'adjustment_out'].includes(movement.type) ? '−' : '+'} {formatNumber(movement.enteredQuantity)} {movement.enteredUnit}
                     </td>
                     <td>{formatMoney(movement.totalCost)}</td>
                   </tr>
@@ -684,16 +962,28 @@ function Inventory({
                 <h3>
                   {modal === 'new'
                     ? 'Nuevo ingrediente'
-                    : modal === 'entry'
-                      ? 'Registrar entrada'
-                      : 'Editar ingrediente'}
+                    : modal === 'movement'
+                      ? 'Registrar movimiento'
+                      : modal === 'entry'
+                        ? 'Registrar entrada'
+                        : modal === 'exit'
+                          ? 'Registrar egreso'
+                          : modal === 'adjustment'
+                            ? 'Ajustar stock'
+                            : 'Editar ingrediente'}
                 </h3>
                 <p>
                   {modal === 'new'
                     ? 'Incorporá un ingrediente al inventario.'
-                    : modal === 'entry'
-                      ? 'Registrá una compra o reposición.'
-                      : 'Modificá los datos del ingrediente.'}
+                    : modal === 'movement'
+                      ? 'Elegí el tipo de operación que necesitás registrar.'
+                      : modal === 'entry'
+                        ? 'Registrá una compra o reposición.'
+                        : modal === 'exit'
+                          ? 'Descontá ingredientes utilizados o desperdiciados.'
+                          : modal === 'adjustment'
+                            ? 'Corregí diferencias entre el stock físico y el registrado.'
+                            : 'Modificá los datos del ingrediente.'}
                 </p>
               </div>
               <button
@@ -705,7 +995,21 @@ function Inventory({
               </button>
             </div>
 
-            {modal === 'entry' ? (
+            {modal === 'movement' && (
+              <div className="movement-type-tabs" role="tablist" aria-label="Tipo de movimiento">
+                <button type="button" role="tab" aria-selected={movementKind === 'entry'} className={movementKind === 'entry' ? 'active' : ''} onClick={() => changeMovementKind('entry')}>
+                  Entrada
+                </button>
+                <button type="button" role="tab" aria-selected={movementKind === 'exit'} className={movementKind === 'exit' ? 'active' : ''} onClick={() => changeMovementKind('exit')}>
+                  Salida
+                </button>
+                <button type="button" role="tab" aria-selected={movementKind === 'adjustment'} className={movementKind === 'adjustment' ? 'active' : ''} onClick={() => changeMovementKind('adjustment')}>
+                  Ajuste
+                </button>
+              </div>
+            )}
+
+            {(modal === 'entry' || (modal === 'movement' && movementKind === 'entry')) ? (
               <div className="inventory-form">
                 <label>
                   Buscar ingrediente
@@ -810,6 +1114,179 @@ function Inventory({
                   </div>
                 )}
               </div>
+            ) : modal === 'exit' || (modal === 'movement' && movementKind === 'exit') ? (
+              <div className="inventory-form">
+                <label>
+                  Ingrediente
+                  <select
+                    value={exitForm.ingredientId}
+                    onChange={(event) => {
+                      const found = ingredients.find((item) => item.id === Number(event.target.value))
+                      setExitForm((previous) => ({
+                        ...previous,
+                        ingredientId: event.target.value,
+                        unit: found ? getPreferredUnit(found) : 'kg',
+                      }))
+                      setError('')
+                    }}
+                  >
+                    <option value="">Seleccioná un ingrediente</option>
+                    {ingredients.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {ingredients.find((item) => item.id === Number(exitForm.ingredientId)) && (
+                  <div className="inventory-entry-current-stock">
+                    <span>Stock disponible</span>
+                    <strong>{getDisplayStock(ingredients.find((item) => item.id === Number(exitForm.ingredientId))!)}</strong>
+                  </div>
+                )}
+
+                <div className="inventory-form-grid">
+                  <label>
+                    Cantidad a descontar
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={exitForm.quantity}
+                      onChange={(event) => setExitForm({ ...exitForm, quantity: event.target.value })}
+                      placeholder="Ej. 200"
+                    />
+                  </label>
+                  <label>
+                    Unidad
+                    <select
+                      value={exitForm.unit}
+                      disabled={!exitForm.ingredientId}
+                      onChange={(event) => setExitForm({ ...exitForm, unit: event.target.value as Unit })}
+                    >
+                      {exitForm.ingredientId
+                        ? units[ingredients.find((item) => item.id === Number(exitForm.ingredientId))!.measureType].map((unit) => (
+                            <option key={unit} value={unit}>{unit}</option>
+                          ))
+                        : <option value="kg">Seleccioná ingrediente</option>}
+                    </select>
+                  </label>
+                </div>
+
+                <label>
+                  Motivo del egreso
+                  <select
+                    value={exitForm.reason}
+                    onChange={(event) => setExitForm({ ...exitForm, reason: event.target.value })}
+                  >
+                    <option>Consumo en producción</option>
+                    <option>Desperdicio</option>
+                    <option>Producto vencido</option>
+                    <option>Rotura o derrame</option>
+                    <option>Consumo personal</option>
+                    <option>Otro</option>
+                  </select>
+                </label>
+
+                {exitForm.ingredientId && exitForm.quantity && (
+                  <div className="inventory-entry-preview">
+                    <span>Stock después del egreso</span>
+                    <strong>
+                      {formatNumber(Math.max(0, ingredients.find((item) => item.id === Number(exitForm.ingredientId))!.stock - Number(exitForm.quantity) * factors[exitForm.unit]))} {baseUnits[ingredients.find((item) => item.id === Number(exitForm.ingredientId))!.measureType]}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            ) : modal === 'adjustment' || (modal === 'movement' && movementKind === 'adjustment') ? (
+              <div className="inventory-form">
+                <label>
+                  Ingrediente
+                  <select
+                    value={adjustmentForm.ingredientId}
+                    onChange={(event) => {
+                      const found = ingredients.find((item) => item.id === Number(event.target.value))
+                      setAdjustmentForm((previous) => ({
+                        ...previous,
+                        ingredientId: event.target.value,
+                        unit: found ? getPreferredUnit(found) : 'kg',
+                      }))
+                      setError('')
+                    }}
+                  >
+                    <option value="">Seleccioná un ingrediente</option>
+                    {ingredients.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {adjustmentForm.ingredientId && (
+                  <div className="inventory-entry-current-stock">
+                    <span>Stock registrado actualmente</span>
+                    <strong>{getDisplayStock(ingredients.find((item) => item.id === Number(adjustmentForm.ingredientId))!)}</strong>
+                  </div>
+                )}
+
+                <label>
+                  Tipo de ajuste
+                  <select
+                    value={adjustmentForm.direction}
+                    onChange={(event) => setAdjustmentForm({ ...adjustmentForm, direction: event.target.value as 'positive' | 'negative' })}
+                  >
+                    <option value="negative">Negativo: descontar stock</option>
+                    <option value="positive">Positivo: sumar stock</option>
+                  </select>
+                </label>
+
+                <div className="inventory-form-grid">
+                  <label>
+                    Cantidad a ajustar
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={adjustmentForm.quantity}
+                      onChange={(event) => setAdjustmentForm({ ...adjustmentForm, quantity: event.target.value })}
+                      placeholder="Ej. 50"
+                    />
+                  </label>
+                  <label>
+                    Unidad
+                    <select
+                      value={adjustmentForm.unit}
+                      disabled={!adjustmentForm.ingredientId}
+                      onChange={(event) => setAdjustmentForm({ ...adjustmentForm, unit: event.target.value as Unit })}
+                    >
+                      {adjustmentForm.ingredientId
+                        ? units[ingredients.find((item) => item.id === Number(adjustmentForm.ingredientId))!.measureType].map((unit) => (
+                            <option key={unit} value={unit}>{unit}</option>
+                          ))
+                        : <option value="kg">Seleccioná ingrediente</option>}
+                    </select>
+                  </label>
+                </div>
+
+                <label>
+                  Motivo del ajuste
+                  <input
+                    value={adjustmentForm.reason}
+                    maxLength={500}
+                    onChange={(event) => setAdjustmentForm({ ...adjustmentForm, reason: event.target.value })}
+                    placeholder="Ej. Diferencia por recuento físico"
+                  />
+                </label>
+
+                {adjustmentForm.ingredientId && adjustmentForm.quantity && (
+                  <div className="inventory-entry-preview">
+                    <span>Stock estimado después del ajuste</span>
+                    <strong>
+                      {formatNumber(
+                        ingredients.find((item) => item.id === Number(adjustmentForm.ingredientId))!.stock +
+                        (adjustmentForm.direction === 'positive' ? 1 : -1) * Number(adjustmentForm.quantity) * factors[adjustmentForm.unit]
+                      )} {baseUnits[ingredients.find((item) => item.id === Number(adjustmentForm.ingredientId))!.measureType]}
+                    </strong>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="inventory-form">
                 <label>
@@ -834,7 +1311,7 @@ function Inventory({
                     }
                   >
                     {categories.map((category) => (
-                      <option key={category} value={category}>{category}</option>
+                      <option key={category.id} value={category.name}>{category.name}</option>
                     ))}
                   </select>
                 </label>
@@ -923,6 +1400,9 @@ function Inventory({
 
                 <label>
                   Stock mínimo ({baseUnits[form.measureType]})
+                   <small className="inventory-field-help">
+                     Ingresá el valor directamente en {baseUnits[form.measureType]}; no depende de la unidad del stock inicial.
+                   </small>
                   <input
                     type="number"
                     min="0"
@@ -973,17 +1453,38 @@ function Inventory({
               <button
                 className="inventory-primary-button"
                 onClick={
-                  modal === 'entry'
-                    ? handleRegisterEntry
-                    : handleSaveIngredient
+                  modal === 'movement'
+                    ? movementKind === 'entry'
+                      ? handleRegisterEntry
+                      : movementKind === 'exit'
+                        ? handleRegisterExit
+                        : handleRegisterAdjustment
+                    : modal === 'entry'
+                      ? handleRegisterEntry
+                      : modal === 'exit'
+                        ? handleRegisterExit
+                        : modal === 'adjustment'
+                          ? handleRegisterAdjustment
+                          : handleSaveIngredient
                 }
-                disabled={duplicate !== null}
+                disabled={duplicate !== null || isSaving}
+                aria-busy={isSaving}
               >
-                {modal === 'new'
+                {isSaving ? 'Guardando…' : modal === 'new'
                   ? 'Crear ingrediente'
-                  : modal === 'entry'
-                    ? 'Registrar entrada'
-                    : 'Guardar cambios'}
+                  : modal === 'movement'
+                    ? movementKind === 'entry'
+                      ? 'Registrar entrada'
+                      : movementKind === 'exit'
+                        ? 'Registrar salida'
+                        : 'Guardar ajuste'
+                    : modal === 'entry'
+                      ? 'Registrar entrada'
+                      : modal === 'exit'
+                        ? 'Registrar egreso'
+                        : modal === 'adjustment'
+                          ? 'Guardar ajuste'
+                          : 'Guardar cambios'}
               </button>
             </div>
           </section>

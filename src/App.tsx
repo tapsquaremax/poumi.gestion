@@ -4,11 +4,20 @@ import Inventory from './pages/Inventory'
 import './App.css'
 
 function App() {
-  const [activePage, setActivePage] = useState('Inicio')
+  const [activePage, setActivePage] = useState(() => {
+    const savedPage = localStorage.getItem('poumi-active-page')
+    return savedPage === 'Inventario' ? 'Inventario' : 'Inicio'
+  })
+
   const [openEntryRequest, setOpenEntryRequest] = useState(0)
 
+  function navigateTo(page: string) {
+    setActivePage(page)
+    localStorage.setItem('poumi-active-page', page)
+  }
+
   function handleReplenish() {
-    setActivePage('Inventario')
+    navigateTo('Inventario')
     setOpenEntryRequest((previous) => previous + 1)
   }
 
@@ -26,7 +35,7 @@ function App() {
           <button
             type="button"
             className={`nav-item ${activePage === 'Inicio' ? 'active' : ''}`}
-            onClick={() => setActivePage('Inicio')}
+            onClick={() => navigateTo('Inicio')}
           >
             <span>⌂</span> Inicio
           </button>
@@ -34,7 +43,7 @@ function App() {
           <button
             type="button"
             className={`nav-item ${activePage === 'Inventario' ? 'active' : ''}`}
-            onClick={() => setActivePage('Inventario')}
+            onClick={() => navigateTo('Inventario')}
           >
             <span>▦</span> Inventario
           </button>
@@ -160,7 +169,7 @@ function App() {
                 <div className="quick-actions">
                   <button
                     type="button"
-                    onClick={() => setActivePage('Inventario')}
+                    onClick={() => navigateTo('Inventario')}
                   >
                     ▦ Ver inventario
                   </button>
