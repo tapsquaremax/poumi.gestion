@@ -59,7 +59,7 @@ const baseUnits: Record<MeasureType, Unit> = {
   count: 'unidad',
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8788'
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8788'
 
 type ApiIngredient = {
   id: number
@@ -176,9 +176,9 @@ function Inventory({
 
       try {
         const [ingredientsResponse, categoriesResponse, movementsResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/ingredients`),
-          fetch(`${API_BASE_URL}/api/categories`),
-          fetch(`${API_BASE_URL}/api/inventory/movements?limit=100`),
+          fetch(`${API_BASE_URL}/api/ingredients`, { credentials: 'include' }),
+          fetch(`${API_BASE_URL}/api/categories`, { credentials: 'include' }),
+          fetch(`${API_BASE_URL}/api/inventory/movements?limit=100`, { credentials: 'include' }),
         ])
 
         if (!ingredientsResponse.ok) {
@@ -421,6 +421,7 @@ function Inventory({
       try {
         const createResponse = await fetch(`${API_BASE_URL}/api/ingredients`, {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name: cleanName,
@@ -438,6 +439,7 @@ function Inventory({
         if (quantityInBase > 0) {
           const entryResponse = await fetch(`${API_BASE_URL}/api/inventory/entries`, {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               ingredientId: Number(createdData.id),
@@ -492,6 +494,7 @@ function Inventory({
       try {
         const response = await fetch(`${API_BASE_URL}/api/ingredients/${editingId}`, {
           method: 'PATCH',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name: cleanName,
@@ -577,6 +580,7 @@ function Inventory({
     try {
       const response = await fetch(`${API_BASE_URL}/api/inventory/entries`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ingredientId: ingredient.id,
@@ -630,6 +634,7 @@ function Inventory({
     try {
       const response = await fetch(`${API_BASE_URL}/api/inventory/exits`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ingredientId: ingredient.id,
@@ -680,6 +685,7 @@ function Inventory({
     try {
       const response = await fetch(`${API_BASE_URL}/api/inventory/adjustments`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ingredientId: ingredient.id,
@@ -712,6 +718,7 @@ function Inventory({
       try {
         const response = await fetch(`${API_BASE_URL}/api/categories`, {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name }),
         })

@@ -4,9 +4,11 @@ import { cors } from 'hono/cors'
 import { neon } from '@neondatabase/serverless'
 import { drizzle } from 'drizzle-orm/neon-http'
 import { asc, desc, eq, and, gte, lte, sql } from 'drizzle-orm'
+import { createAuth } from './lib/auth'
 
 import {
   organizations,
+  organizationMembers,
   categories,
   ingredients,
   inventoryMovements,
@@ -14,6 +16,8 @@ import {
 
 type Bindings = {
   DATABASE_URL: string
+  BETTER_AUTH_SECRET: string
+  BETTER_AUTH_URL: string
 }
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -29,8 +33,85 @@ app.use(
       'http://localhost:5174',
       'http://127.0.0.1:5174',
     ],
+    credentials: true,
   })
 )
+
+// ==========================================
+// AUTENTICACIÓN
+// ==========================================
+
+// Better Auth gestiona registro, inicio y cierre de sesión.
+// La instancia se crea por petición para usar el entorno de Cloudflare Workers.
+app.all('/api/auth/*', (c) => {
+  const auth = createAuth(c.env)
+  return auth.handler(c.req.raw)
+})
+
+// ==========================================
+// PROTECCIÓN DE LAS RUTAS DE POUMI
+// ==========================================
+
+// Las rutas de negocio requieren una sesión válida y una membresía
+// en la organización POUMI. Auth y health permanecen públicas.
+app.use('/api/*', async (c, next) => {
+  const pathname = new URL(c.req.url).pathname
+
+  // Better Auth necesita gestionar sus propias rutas sin este middleware.
+  // Health también queda público para permitir comprobar el backend.
+  // Las solicitudes OPTIONS son preflight de CORS y no llevan sesión.
+  if (
+    pathname.startsWith('/api/auth/') ||
+    pathname === '/api/health' ||
+    c.req.method === 'OPTIONS'
+  ) {
+    return next()
+  }
+
+  try {
+    const auth = createAuth(c.env)
+    const session = await auth.api.getSession({
+      headers: c.req.raw.headers,
+    })
+
+    if (!session?.user?.id) {
+      return c.json({ error: 'No autenticado' }, 401)
+    }
+
+    const { db } = getDatabase(c.env.DATABASE_URL)
+
+    const [membership] = await db
+      .select({ id: organizationMembers.id })
+      .from(organizationMembers)
+      .innerJoin(
+        organizations,
+        eq(organizationMembers.organizationId, organizations.id)
+      )
+      .where(
+        and(
+          eq(organizationMembers.userId, session.user.id),
+          eq(organizations.slug, ORGANIZATION_SLUG)
+        )
+      )
+      .limit(1)
+
+    if (!membership) {
+      return c.json(
+        { error: 'No tenés acceso a esta organización' },
+        403
+      )
+    }
+
+    return next()
+  } catch (error) {
+    console.error('Error al verificar la sesión o membresía:', error)
+
+    return c.json(
+      { error: 'No se pudo verificar el acceso' },
+      500
+    )
+  }
+})
 
 function getDatabase(databaseUrl: string) {
   const client = neon(databaseUrl)

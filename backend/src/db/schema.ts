@@ -14,16 +14,24 @@ import {
   unique,
   foreignKey,
 } from 'drizzle-orm/pg-core'
-import { sql } from 'drizzle-orm'
 
-// Tipos de unidades de medida
+import { sql } from 'drizzle-orm'
+import { user } from './auth-schema'
+
+// ==========================================
+// TIPOS DE UNIDADES DE MEDIDA
+// ==========================================
+
 export const measureTypeEnum = pgEnum('measure_type', [
   'weight',
   'volume',
   'count',
 ])
 
-// Tipos de movimientos de inventario
+// ==========================================
+// TIPOS DE MOVIMIENTOS DE INVENTARIO
+// ==========================================
+
 export const movementTypeEnum = pgEnum('inventory_movement_type', [
   'initial',
   'purchase',
@@ -33,7 +41,10 @@ export const movementTypeEnum = pgEnum('inventory_movement_type', [
   'adjustment_out',
 ])
 
-// Organizaciones o negocios
+// ==========================================
+// ORGANIZACIONES O NEGOCIOS
+// ==========================================
+
 export const organizations = pgTable('organizations', {
   id: serial('id').primaryKey(),
 
@@ -50,7 +61,10 @@ export const organizations = pgTable('organizations', {
     .notNull(),
 })
 
-// Categorías de ingredientes
+// ==========================================
+// CATEGORÍAS DE INGREDIENTES
+// ==========================================
+
 export const categories = pgTable(
   'categories',
   {
@@ -87,7 +101,10 @@ export const categories = pgTable(
   ]
 )
 
-// Ingredientes
+// ==========================================
+// INGREDIENTES
+// ==========================================
+
 export const ingredients = pgTable(
   'ingredients',
   {
@@ -185,7 +202,10 @@ export const ingredients = pgTable(
   ]
 )
 
-// Movimientos de inventario
+// ==========================================
+// MOVIMIENTOS DE INVENTARIO
+// ==========================================
+
 export const inventoryMovements = pgTable(
   'inventory_movements',
   {
@@ -265,6 +285,56 @@ export const inventoryMovements = pgTable(
     check(
       'inventory_movements_total_cost_nonnegative',
       sql`${table.totalCost} >= 0`
+    ),
+  ]
+)
+
+// ==========================================
+// MIEMBROS DE LAS ORGANIZACIONES
+// ==========================================
+
+export const organizationMembers = pgTable(
+  'organization_members',
+  {
+    id: serial('id').primaryKey(),
+
+    organizationId: integer('organization_id')
+      .notNull()
+      .references(() => organizations.id, {
+        onDelete: 'cascade',
+      }),
+
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, {
+        onDelete: 'cascade',
+      }),
+
+    role: varchar('role', { length: 20 })
+      .default('member')
+      .notNull(),
+
+    createdAt: timestamp('created_at', {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique('organization_members_org_user_unique').on(
+      table.organizationId,
+      table.userId
+    ),
+
+    index('organization_members_user_idx').on(table.userId),
+
+    index('organization_members_organization_idx').on(
+      table.organizationId
+    ),
+
+    check(
+      'organization_members_role_check',
+      sql`${table.role} IN ('admin', 'member')`
     ),
   ]
 )
